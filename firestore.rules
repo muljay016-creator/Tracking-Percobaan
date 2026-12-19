@@ -1,0 +1,256 @@
+rules_version = '2';
+
+// Learning Tracker — Security Rules (Phase 2)
+// Prinsip: tolak semua secara default. Hanya pemilik (request.auth.uid == uid) yang boleh
+// mengakses dokumen profil miliknya sendiri, dengan validasi field dan tipe data.
+// Subkoleksi yang belum punya aturan eksplisit (goals, habits, dst.) otomatis DITOLAK sampai
+// aturan tervalidasinya ditambahkan pada phase yang membangunnya.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // BEGIN appRules (dibangkitkan oleh scripts/gen-rules.mjs dari js/config/rules-schema.js — jangan edit manual)
+    function validAppRules(a) {
+      return a is map
+        && a.keys().hasOnly(['motion', 'celebrate', 'toastSeconds', 'taskPageSize', 'defaultPriority', 'inProgressWeight', 'nearThreshold', 'suggestComplete', 'warnOutsideParent', 'goalDefaultPeriod', 'projectDefaultStatus', 'habitHistoryDays', 'habitDefaultFrequency', 'habitDefaultTimes', 'statsHistoryDays', 'upcomingDays', 'nextStepsLimit', 'chartDefaultMetric', 'chartDefaultRange', 'calHourStart', 'calHourEnd', 'calBlockMinutes', 'calShowCompleted', 'reportDefaultPeriod', 'reportTopCategories', 'reportInsightMin', 'reportIncludeHabits', 'reportIncludeGoals'])
+        && (a.get('motion', null) == null || a.motion in ['full', 'reduced', 'off'])
+        && (a.get('celebrate', null) == null || a.celebrate is bool)
+        && (a.get('toastSeconds', null) == null || (a.toastSeconds is number && a.toastSeconds >= 2 && a.toastSeconds <= 15))
+        && (a.get('taskPageSize', null) == null || (a.taskPageSize is number && a.taskPageSize >= 10 && a.taskPageSize <= 100))
+        && (a.get('defaultPriority', null) == null || a.defaultPriority in ['low', 'medium', 'high'])
+        && (a.get('inProgressWeight', null) == null || (a.inProgressWeight is number && a.inProgressWeight >= 0 && a.inProgressWeight <= 90))
+        && (a.get('nearThreshold', null) == null || (a.nearThreshold is number && a.nearThreshold >= 50 && a.nearThreshold <= 99))
+        && (a.get('suggestComplete', null) == null || a.suggestComplete is bool)
+        && (a.get('warnOutsideParent', null) == null || a.warnOutsideParent is bool)
+        && (a.get('goalDefaultPeriod', null) == null || a.goalDefaultPeriod in ['yearly', 'monthly', 'weekly', 'daily'])
+        && (a.get('projectDefaultStatus', null) == null || a.projectDefaultStatus in ['planning', 'in_progress'])
+        && (a.get('habitHistoryDays', null) == null || (a.habitHistoryDays is number && a.habitHistoryDays >= 60 && a.habitHistoryDays <= 365))
+        && (a.get('habitDefaultFrequency', null) == null || a.habitDefaultFrequency in ['daily', 'weekdays', 'weekly'])
+        && (a.get('habitDefaultTimes', null) == null || (a.habitDefaultTimes is number && a.habitDefaultTimes >= 1 && a.habitDefaultTimes <= 7))
+        && (a.get('statsHistoryDays', null) == null || (a.statsHistoryDays is number && a.statsHistoryDays >= 45 && a.statsHistoryDays <= 120))
+        && (a.get('upcomingDays', null) == null || (a.upcomingDays is number && a.upcomingDays >= 3 && a.upcomingDays <= 60))
+        && (a.get('nextStepsLimit', null) == null || (a.nextStepsLimit is number && a.nextStepsLimit >= 3 && a.nextStepsLimit <= 10))
+        && (a.get('chartDefaultMetric', null) == null || a.chartDefaultMetric in ['count', 'minutes'])
+        && (a.get('chartDefaultRange', null) == null || a.chartDefaultRange in ['week', 'month'])
+        && (a.get('calHourStart', null) == null || (a.calHourStart is number && a.calHourStart >= 0 && a.calHourStart <= 12))
+        && (a.get('calHourEnd', null) == null || (a.calHourEnd is number && a.calHourEnd >= 14 && a.calHourEnd <= 24))
+        && (a.get('calBlockMinutes', null) == null || (a.calBlockMinutes is number && a.calBlockMinutes >= 15 && a.calBlockMinutes <= 240))
+        && (a.get('calShowCompleted', null) == null || a.calShowCompleted is bool)
+        && (a.get('reportDefaultPeriod', null) == null || a.reportDefaultPeriod in ['day', 'week', 'month', 'year'])
+        && (a.get('reportTopCategories', null) == null || (a.reportTopCategories is number && a.reportTopCategories >= 3 && a.reportTopCategories <= 10))
+        && (a.get('reportInsightMin', null) == null || (a.reportInsightMin is number && a.reportInsightMin >= 1 && a.reportInsightMin <= 20))
+        && (a.get('reportIncludeHabits', null) == null || a.reportIncludeHabits is bool)
+        && (a.get('reportIncludeGoals', null) == null || a.reportIncludeGoals is bool);
+    }
+    // END appRules
+
+    function validNotifications(n) {
+      return n is map
+        && n.keys().hasOnly(['taskReminder', 'deadlineReminder', 'habitReminder', 'goalReminder', 'reminderTime'])
+        && n.taskReminder is bool && n.deadlineReminder is bool
+        && n.habitReminder is bool && n.goalReminder is bool
+        && n.reminderTime is string && n.reminderTime.size() <= 5;
+    }
+
+    function validPrefs(p) {
+      return p is map
+        && p.keys().hasOnly(['theme', 'timezone', 'weekStartsOn', 'dateFormat', 'language', 'currency', 'monthlyLearningBudget', 'notifications'])
+        && p.theme in ['light', 'dark', 'system']
+        && p.timezone is string && p.timezone.size() > 0 && p.timezone.size() <= 64
+        && p.weekStartsOn in [0, 1]
+        && p.dateFormat is string && p.dateFormat.size() <= 20
+        && p.language in ['id', 'en']
+        && p.currency is string && p.currency.size() == 3
+        && p.monthlyLearningBudget is number && p.monthlyLearningBudget >= 0
+        && validNotifications(p.notifications);
+    }
+
+    function validProfile(d) {
+      return d.keys().hasOnly(['uid', 'name', 'email', 'photoURL', 'preferences', 'appRules', 'onboardingCompleted', 'schemaVersion', 'createdAt', 'updatedAt'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 80
+        && d.email is string && d.email.size() <= 254
+        && d.photoURL is string && d.photoURL.size() <= 500
+        && d.onboardingCompleted is bool
+        && d.schemaVersion is int
+        && validPrefs(d.preferences)
+        && validAppRules(d.get('appRules', {}));
+    }
+
+    function optString(v, max) { return v == null || (v is string && v.size() <= max); }
+    function optMinutes(v) { return v == null || (v is int && v >= 0 && v <= 100000); }
+
+    function optNum(v) { return v == null || (v is number && v >= 0 && v <= 1000000000); }
+
+    function optKey(v) { return v == null || (v is string && v.size() == 10); }
+
+    function validProject(d) {
+      return d.keys().hasOnly(['title', 'description', 'categoryId', 'status', 'startKey', 'deadlineKey', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['title', 'status', 'createdAt', 'updatedAt'])
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
+        && d.get('description', '') is string && d.get('description', '').size() <= 5000
+        && optString(d.get('categoryId', null), 64)
+        && d.status in ['planning', 'in_progress', 'completed', 'on_hold']
+        && optKey(d.get('startKey', null)) && optKey(d.get('deadlineKey', null))
+        && (d.get('startKey', null) == null || d.get('deadlineKey', null) == null || d.deadlineKey >= d.startKey);
+    }
+
+    function validHabit(d) {
+      return d.keys().hasOnly(['title', 'description', 'categoryId', 'frequency', 'days', 'targetCount', 'isActive', 'startKey', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['title', 'frequency', 'isActive', 'startKey', 'createdAt', 'updatedAt'])
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 120
+        && d.get('description', '') is string && d.get('description', '').size() <= 1000
+        && optString(d.get('categoryId', null), 64)
+        && d.frequency in ['daily', 'weekdays', 'weekly']
+        && d.get('days', []) is list && d.get('days', []).size() <= 7 && d.get('days', []).hasOnly([0, 1, 2, 3, 4, 5, 6])
+        && (d.frequency != 'weekdays' || d.get('days', []).size() >= 1)
+        && (d.get('targetCount', null) == null || (d.targetCount is int && d.targetCount >= 1 && d.targetCount <= 7))
+        && (d.frequency != 'weekly' || d.get('targetCount', null) != null)
+        && d.isActive is bool
+        && d.startKey is string && d.startKey.size() == 10;
+    }
+
+    function validHabitLog(d) {
+      return d.keys().hasOnly(['habitId', 'dateKey', 'completed', 'notes', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['habitId', 'dateKey', 'completed', 'createdAt', 'updatedAt'])
+        && d.habitId is string && d.habitId.size() >= 1 && d.habitId.size() <= 64
+        && d.dateKey is string && d.dateKey.size() == 10
+        && d.completed is bool
+        && d.get('notes', '') is string && d.get('notes', '').size() <= 500;
+    }
+
+    function validGoal(d) {
+      return d.keys().hasOnly(['title', 'description', 'periodType', 'parentGoalId', 'startKey', 'endKey', 'startDate', 'endDate',
+                               'status', 'mode', 'target', 'current', 'unit', 'pinned', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['title', 'periodType', 'startKey', 'endKey', 'status', 'mode', 'createdAt', 'updatedAt'])
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
+        && d.get('description', '') is string && d.get('description', '').size() <= 5000
+        && d.periodType in ['yearly', 'monthly', 'weekly', 'daily']
+        && optString(d.get('parentGoalId', null), 64)
+        && d.startKey is string && d.startKey.size() == 10
+        && d.endKey is string && d.endKey.size() == 10 && d.endKey >= d.startKey
+        && (d.get('startDate', null) == null || d.startDate is timestamp)
+        && (d.get('endDate', null) == null || d.endDate is timestamp)
+        && d.status in ['active', 'completed', 'archived']
+        && d.mode in ['tasks', 'manual']
+        && optNum(d.get('target', null)) && optNum(d.get('current', null))
+        && d.get('unit', '') is string && d.get('unit', '').size() <= 20
+        && (d.mode != 'manual' || (d.get('target', null) != null && d.target > 0 && d.get('current', null) != null))
+        && d.get('pinned', false) is bool
+        && (d.get('pinned', false) == false || d.periodType == 'yearly');
+    }
+
+    function validCategory(d) {
+      return d.keys().hasOnly(['name', 'description', 'color', 'icon', 'createdAt', 'updatedAt'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 40
+        && d.color is string && d.color.matches('^#[0-9A-Fa-f]{6}$')
+        && d.get('description', '') is string && d.get('description', '').size() <= 200
+        && d.get('icon', 'tag') is string && d.get('icon', 'tag').size() <= 40;
+    }
+
+    function validTask(d) {
+      return d.keys().hasOnly(['title', 'description', 'categoryId', 'goalId', 'projectId', 'priority', 'status',
+                               'dueAt', 'dueDateKey', 'hasDueTime', 'scheduledStart', 'scheduledEnd',
+                               'estimatedMinutes', 'actualMinutes', 'notes', 'completedAt', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['title', 'priority', 'status', 'createdAt', 'updatedAt'])
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
+        && d.get('description', '') is string && d.get('description', '').size() <= 5000
+        && d.get('notes', '') is string && d.get('notes', '').size() <= 5000
+        && optString(d.get('categoryId', null), 64)
+        && optString(d.get('goalId', null), 64)
+        && optString(d.get('projectId', null), 64)
+        && d.priority in ['low', 'medium', 'high']
+        && d.status in ['todo', 'in_progress', 'completed', 'cancelled']
+        && (d.get('dueAt', null) == null || d.dueAt is timestamp)
+        && (d.get('dueDateKey', null) == null || (d.dueDateKey is string && d.dueDateKey.size() == 10))
+        && d.get('hasDueTime', false) is bool
+        && optMinutes(d.get('estimatedMinutes', null))
+        && optMinutes(d.get('actualMinutes', null))
+        && (d.get('scheduledStart', null) == null || d.scheduledStart is timestamp)
+        && (d.get('scheduledEnd', null) == null || d.scheduledEnd is timestamp)
+        && ((d.status == 'completed') == ('completedAt' in d))
+        && (!('completedAt' in d) || d.completedAt is timestamp);
+    }
+
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+
+      allow create: if isOwner(uid)
+        && validProfile(request.resource.data)
+        && request.resource.data.uid == uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // uid & createdAt tidak boleh berubah; hanya field di bawah yang boleh diubah
+      allow update: if isOwner(uid)
+        && validProfile(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['name', 'photoURL', 'preferences', 'appRules', 'onboardingCompleted', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;   // penghapusan akun dirancang di Phase 4
+
+
+      match /categories/{categoryId} {
+        allow get, list: if isOwner(uid);
+        allow create: if isOwner(uid) && validCategory(request.resource.data)
+          && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+        allow update: if isOwner(uid) && validCategory(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid);
+      }
+
+      match /projects/{projectId} {
+        allow get, list: if isOwner(uid);
+        allow create: if isOwner(uid) && validProject(request.resource.data)
+          && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+        allow update: if isOwner(uid) && validProject(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid);
+      }
+
+      match /habits/{habitId} {
+        allow get, list: if isOwner(uid);
+        allow create: if isOwner(uid) && validHabit(request.resource.data)
+          && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+        allow update: if isOwner(uid) && validHabit(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.startKey == resource.data.startKey && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid);
+      }
+
+      // ID dokumen WAJIB habitId_dateKey → satu habit hanya bisa punya satu log per tanggal
+      match /habitLogs/{logId} {
+        allow get, list: if isOwner(uid);
+        allow create: if isOwner(uid) && validHabitLog(request.resource.data)
+          && logId == request.resource.data.habitId + '_' + request.resource.data.dateKey
+          && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+        allow update: if isOwner(uid) && validHabitLog(request.resource.data)
+          && logId == request.resource.data.habitId + '_' + request.resource.data.dateKey
+          && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid);
+      }
+
+      match /goals/{goalId} {
+        allow get, list: if isOwner(uid);
+        allow create: if isOwner(uid) && validGoal(request.resource.data)
+          && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+        allow update: if isOwner(uid) && validGoal(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid);
+      }
+
+      match /tasks/{taskId} {
+        allow get, list: if isOwner(uid);
+        allow create: if isOwner(uid) && validTask(request.resource.data)
+          && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+        allow update: if isOwner(uid) && validTask(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid);
+      }
+    }
+  }
+}
