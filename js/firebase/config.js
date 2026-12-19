@@ -5,10 +5,10 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
 
 export const firebaseConfig = {
-  apiKey: 'ISI_API_KEY',
-  authDomain: 'ISI_PROJECT_ID.firebaseapp.com',
-  projectId: 'ISI_PROJECT_ID',
-  appId: 'ISI_APP_ID'
+  apiKey: 'AIzaSyAp7Xry4Ks2Y987ix-5ttanyIevChKDelo',
+  authDomain: 'tracking-percobaan.firebaseapp.com',
+  projectId: 'tracking-percobaan',
+  appId: '1:950179175054:web:14d8c9ffa9cfa118fb47df'
 };
 
 export const isConfigured = () => Object.values(firebaseConfig).every(v => v && !String(v).startsWith('ISI'));
